@@ -75,7 +75,7 @@ public class WebConfigurerUnitTest {
         env.setActiveProfiles(JHipsterConstants.SPRING_PROFILE_PRODUCTION);
         ConfigurableServletWebServerFactory container = new TomcatServletWebServerFactory();
         webConfigurer.customize(container);
-        assertThat(container.getSettings().getMimeMappings().get("abs")).isEqualTo(null);
+        assertThat(container.getSettings().getMimeMappings().get("abs")).isEqualTo("audio/x-mpeg");
         assertThat(container.getSettings().getMimeMappings().get("html")).isEqualTo("text/html;charset=utf-8");
         assertThat(container.getSettings().getMimeMappings().get("json")).isEqualTo("text/html;charset=utf-8");
     }
