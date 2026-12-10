@@ -62,9 +62,18 @@ dependencyManagement {
             entry "jline-terminal-jna"
             entry "jline-terminal-jni"
         }
+        dependencySet(group: "org.apache.sshd", version: sshdVersion) {
+            entry "sshd-common"
+            entry "sshd-core"
+            entry "sshd-osgi"
+            entry "sshd-sftp"
+        }
         dependency "org.apache.ivy:ivy:${ivyVersion}"
         dependency "com.github.luben:zstd-jni:${zstdJniVersion}"
         dependency "at.yawk.lz4:lz4-java:${lz4JavaVersion}"
+        dependency "com.google.guava:guava:${guavaVersion}"
+        dependency "org.xerial.snappy:snappy-java:${snappyJavaVersion}"
+        dependency "org.json:json:${orgJsonVersion}"
         dependency "org.springframework.retry:spring-retry:${springRetryVersion}"
     }
 }
