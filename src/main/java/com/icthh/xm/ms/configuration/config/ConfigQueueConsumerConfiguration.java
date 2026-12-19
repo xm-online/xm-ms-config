@@ -11,7 +11,7 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
-import org.springframework.kafka.listener.BatchMessageListener;
+import org.springframework.kafka.listener.BatchAcknowledgingMessageListener;
 import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
@@ -20,12 +20,14 @@ import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.kafka.listener.RetryListener;
 import org.springframework.util.backoff.ExponentialBackOff;
 
+import java.time.Duration;
 import java.util.Properties;
 
 /**
- * The consumer of config_queue. It reads the queue once per batch window, and {@link ConfigQueueBatchProcessor}
- * saves everything read at once with one commit. A failed batch is retried with the config queue back off and then
- * sent to {@code <config queue>_dead_queue}. The offsets are committed after the batch is saved or sent there.
+ * The consumer of config_queue. A batch is saved when the batch window has passed since its first update was sent:
+ * until then the batch is read again, so {@link ConfigQueueBatchProcessor} saves all the updates sent in the window
+ * with one commit. A failed batch is retried with the config queue back off and then sent to
+ * {@code <config queue>_dead_queue}. The offsets are committed after the batch is saved or sent there.
  */
 @Slf4j
 @Configuration
@@ -46,8 +48,8 @@ public class ConfigQueueConsumerConfiguration {
         String topic = xmConfigProperties.getKafkaConfigQueue();
 
         ContainerProperties containerProperties = new ContainerProperties(topic);
-        containerProperties.setMessageListener((BatchMessageListener<String, String>) processor::process);
-        containerProperties.setIdleBetweenPolls(configQueue.getBatchWindow().toMillis());
+        containerProperties.setAckMode(ContainerProperties.AckMode.MANUAL);
+        containerProperties.setMessageListener(batchListener(processor, configQueue.getBatchWindow()));
         containerProperties.setPollTimeout(configQueue.getPollTimeout().toMillis());
         containerProperties.setShutdownTimeout(configQueue.getShutdownTimeout().toMillis());
         containerProperties.setKafkaConsumerProperties(consumerProperties(applicationProperties));
@@ -56,6 +58,24 @@ public class ConfigQueueConsumerConfiguration {
         container.setCommonErrorHandler(errorHandler(kafkaTemplate, configQueue.getRetry(), topic + DEAD_LETTER_SUFFIX));
         container.setAutoStartup(false);
         return container;
+    }
+
+    /**
+     * Until the batch window of the first update has passed, nack puts the consumer back to the first update and
+     * pauses it for the rest of the window; then the batch is read again with the updates sent after it.
+     */
+    private static BatchAcknowledgingMessageListener<String, String> batchListener(ConfigQueueBatchProcessor processor,
+                                                                                Duration batchWindow) {
+        return (records, acknowledgment) -> {
+            long firstSent = records.stream().mapToLong(ConsumerRecord::timestamp).min().orElseThrow();
+            Duration wait = batchWindow.minusMillis(System.currentTimeMillis() - firstSent);
+            if (wait.isPositive()) {
+                acknowledgment.nack(0, wait);
+                return;
+            }
+            processor.process(records);
+            acknowledgment.acknowledge();
+        };
     }
 
     private static Properties consumerProperties(ApplicationProperties applicationProperties) {

@@ -6,18 +6,23 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.MockConsumer;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.header.internals.RecordHeaders;
+import org.apache.kafka.common.record.TimestampType;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.listener.BatchAcknowledgingMessageListener;
 import org.springframework.kafka.listener.MessageListenerContainer;
+import org.springframework.kafka.support.Acknowledgment;
 
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BooleanSupplier;
@@ -26,13 +31,16 @@ import static org.apache.kafka.clients.consumer.ConsumerConfig.GROUP_ID_CONFIG;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class ConfigQueueConsumerConfigurationUnitTest {
@@ -79,9 +87,35 @@ class ConfigQueueConsumerConfigurationUnitTest {
     }
 
     @Test
-    void shouldReadQueueOncePerBatchWindowAndNotStartWithContext() {
-        assertThat(container.getContainerProperties().getIdleBetweenPolls()).isEqualTo(50);
+    void shouldNotStartWithContext() {
         assertThat(container.isAutoStartup()).isFalse();
+    }
+
+    @Test
+    void shouldReadBatchAgainWhenBatchWindowOfItsFirstUpdateIsNotOver() {
+        Acknowledgment acknowledgment = mock(Acknowledgment.class);
+        long now = System.currentTimeMillis();
+
+        listener().onMessage(List.of(sentAt(now), sentAt(now - 20)), acknowledgment);
+
+        ArgumentCaptor<Duration> wait = ArgumentCaptor.forClass(Duration.class);
+        verify(acknowledgment).nack(eq(0), wait.capture());
+        assertThat(wait.getValue()).isPositive().isLessThanOrEqualTo(Duration.ofMillis(30));
+        verify(acknowledgment, never()).acknowledge();
+        verifyNoInteractions(processor);
+    }
+
+    @Test
+    void shouldSaveBatchWhenBatchWindowOfItsFirstUpdateIsOver() {
+        Acknowledgment acknowledgment = mock(Acknowledgment.class);
+        long now = System.currentTimeMillis();
+        List<ConsumerRecord<String, String>> records = List.of(sentAt(now), sentAt(now - 50));
+
+        listener().onMessage(records, acknowledgment);
+
+        verify(processor).process(records);
+        verify(acknowledgment).acknowledge();
+        verify(acknowledgment, never()).nack(anyInt(), any(Duration.class));
     }
 
     @Test
@@ -146,6 +180,17 @@ class ConfigQueueConsumerConfigurationUnitTest {
             }
         });
         container.start();
+    }
+
+    @SuppressWarnings("unchecked")
+    private BatchAcknowledgingMessageListener<String, String> listener() {
+        return (BatchAcknowledgingMessageListener<String, String>) container.getContainerProperties()
+            .getMessageListener();
+    }
+
+    private static ConsumerRecord<String, String> sentAt(long timestamp) {
+        return new ConsumerRecord<>(TOPIC, 0, 0L, timestamp, TimestampType.CREATE_TIME, 0, 0, "key", "value",
+            new RecordHeaders(), Optional.empty());
     }
 
     @SuppressWarnings("unchecked")
