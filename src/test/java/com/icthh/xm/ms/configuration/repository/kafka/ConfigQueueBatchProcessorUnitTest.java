@@ -4,14 +4,10 @@ import com.icthh.xm.commons.config.client.repository.message.ConfigurationUpdate
 import com.icthh.xm.commons.config.domain.ConfigQueueEvent;
 import com.icthh.xm.commons.config.domain.Configuration;
 import com.icthh.xm.commons.lep.api.LepManagementService;
-import com.icthh.xm.commons.request.XmRequestContextHolder;
-import com.icthh.xm.commons.request.internal.PrototypeXmRequestContextHolder;
 import com.icthh.xm.commons.tenant.TenantContextHolder;
 import com.icthh.xm.commons.tenant.TenantContextUtils;
 import com.icthh.xm.commons.tenant.TenantKey;
 import com.icthh.xm.commons.tenant.internal.DefaultTenantContextHolder;
-import com.icthh.xm.ms.configuration.domain.RequestSourceType;
-import com.icthh.xm.ms.configuration.service.ConcurrentConfigModificationException;
 import com.icthh.xm.ms.configuration.service.ConfigurationService;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.header.internals.RecordHeaders;
@@ -26,16 +22,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-import static com.icthh.xm.ms.configuration.config.RequestContextKeys.REQUEST_SOURCE_NAME;
-import static com.icthh.xm.ms.configuration.config.RequestContextKeys.REQUEST_SOURCE_TYPE;
 import static org.apache.commons.codec.digest.DigestUtils.sha1Hex;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyMap;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
@@ -48,37 +40,31 @@ class ConfigQueueBatchProcessorUnitTest {
     private final ObjectMapper objectMapper = JsonMapper.builder().build();
     private final ConfigurationService configurationService = mock(ConfigurationService.class);
     private final TenantContextHolder tenantContextHolder = new DefaultTenantContextHolder();
-    private final XmRequestContextHolder requestContextHolder = new PrototypeXmRequestContextHolder();
     private final LepManagementService lepManagementService = mock(LepManagementService.class);
     private final ConfigQueueBatchProcessor processor = new ConfigQueueBatchProcessor(configurationService,
-        tenantContextHolder, requestContextHolder, lepManagementService);
+        tenantContextHolder, lepManagementService);
 
     private long offset;
 
     @Test
-    void shouldSaveAllUpdatesOfBatchInOneCall() {
+    void shouldSaveAllUpdatesOfBatchInOneCallUnderSuperTenant() {
         List<String> savedUnder = new ArrayList<>();
         doAnswer(invocation -> {
             savedUnder.add(TenantContextUtils.getRequiredTenantKeyValue(tenantContextHolder));
-            savedUnder.add(String.valueOf(requestContextHolder.getContext().getValue(REQUEST_SOURCE_TYPE, Object.class)));
-            savedUnder.add(requestContextHolder.getContext().getValue(REQUEST_SOURCE_NAME, String.class));
             return null;
         }).when(configurationService).saveConfigurations(anyList(), anyMap());
 
         processor.process(List.of(
-            update("A", 1, "entity", "/config/tenants/A/a.yml", "a", null),
-            update("B", 2, "uaa", "/config/tenants/B/b.yml", "b", null),
-            update("A", 3, "entity", "/config/tenants/A/c.yml", "c", null)));
+            update("A", 1, "/config/tenants/A/a.yml", "a", null),
+            update("B", 2, "/config/tenants/B/b.yml", "b", null),
+            update("A", 3, "/config/tenants/A/c.yml", "c", null)));
 
         assertThat(savedConfigs()).extracting(Configuration::getPath, Configuration::getContent).containsExactly(
             tuple("/config/tenants/A/a.yml", "a"),
             tuple("/config/tenants/B/b.yml", "b"),
             tuple("/config/tenants/A/c.yml", "c"));
-        assertThat(savedHashes()).isEmpty();
-        assertThat(savedUnder).containsExactly(TenantKey.SUPER.getValue(), RequestSourceType.CONFIG_QUEUE.toString(),
-            "entity,uaa");
+        assertThat(savedUnder).containsExactly(TenantKey.SUPER.getValue());
         verify(lepManagementService).beginThreadContext();
-        assertThat(requestContextHolder.getContext().containsKey(REQUEST_SOURCE_TYPE)).isFalse();
     }
 
     @Test
@@ -90,8 +76,8 @@ class ConfigQueueBatchProcessorUnitTest {
         }).when(configurationService).saveConfigurations(anyList(), anyMap());
 
         processor.process(List.of(
-            update("a", 1, "entity", "/config/tenants/A/a.yml", "a", null),
-            update("A", 2, "uaa", "/config/tenants/A/b.yml", "b", null)));
+            update("A", 1, "/config/tenants/A/a.yml", "a", null),
+            update("A", 2, "/config/tenants/A/b.yml", "b", null)));
 
         assertThat(savedUnder).containsExactly("A");
     }
@@ -99,47 +85,23 @@ class ConfigQueueBatchProcessorUnitTest {
     @Test
     void shouldKeepLastContentOfSamePathBySendTime() {
         processor.process(List.of(
-            update("A", 2, "entity", "/config/p.yml", "2", null),
-            update("A", 1, "entity", "/config/p.yml", "1", null)));
+            update("A", 2, "/config/p.yml", "2", null),
+            update("A", 1, "/config/p.yml", "1", null)));
 
         assertThat(savedConfigs()).extracting(Configuration::getPath, Configuration::getContent).containsExactly(
             tuple("/config/p.yml", "2"));
     }
 
     @Test
-    void shouldPassHashOfFirstUpdateOfPathToRepository() {
+    void shouldSaveWithoutConfigHashCheck() {
         processor.process(List.of(
-            update("A", 1, "entity", "/config/p.yml", "y", sha1Hex("x")),
-            update("A", 2, "entity", "/config/p.yml", "z", sha1Hex("y"))));
+            update("A", 1, "/config/p.yml", "y", sha1Hex("x")),
+            update("A", 2, "/config/q.yml", "q", sha1Hex("stale"))));
 
         assertThat(savedConfigs()).extracting(Configuration::getPath, Configuration::getContent).containsExactly(
-            tuple("/config/p.yml", "z"));
-        assertThat(savedHashes()).containsExactly(Map.entry("/config/p.yml", sha1Hex("x")));
-    }
-
-    @Test
-    void shouldDropUpdateReadBeforePreviousUpdateOfBatch() {
-        processor.process(List.of(
-            update("A", 1, "entity", "/config/p.yml", "y", sha1Hex("x")),
-            update("A", 2, "entity", "/config/p.yml", "w", sha1Hex("x"))));
-
-        assertThat(savedConfigs()).extracting(Configuration::getPath, Configuration::getContent).containsExactly(
-            tuple("/config/p.yml", "y"));
-    }
-
-    @Test
-    void shouldSaveOneByOneWhenRepositoryFindsChangedConfig() {
-        doThrow(new ConcurrentConfigModificationException()).when(configurationService)
-            .saveConfigurations(anyList(), anyMap());
-        doThrow(new ConcurrentConfigModificationException()).when(configurationService)
-            .updateConfiguration(eq(new Configuration("/config/p.yml", "y")), eq(sha1Hex("stale")));
-
-        processor.process(List.of(
-            update("A", 1, "entity", "/config/p.yml", "y", sha1Hex("stale")),
-            update("A", 2, "entity", "/config/q.yml", "q", null)));
-
-        verify(configurationService).updateConfiguration(new Configuration("/config/p.yml", "y"), sha1Hex("stale"));
-        verify(configurationService).updateConfiguration(new Configuration("/config/q.yml", "q"), null);
+            tuple("/config/p.yml", "y"),
+            tuple("/config/q.yml", "q"));
+        assertThat(savedHashes()).isEmpty();
     }
 
     @Test
@@ -147,14 +109,14 @@ class ConfigQueueBatchProcessorUnitTest {
         doThrow(new IllegalStateException("push rejected")).when(configurationService)
             .saveConfigurations(anyList(), anyMap());
 
-        assertThatThrownBy(() -> processor.process(List.of(update("A", 1, "entity", "/config/q.yml", "q", null))))
+        assertThatThrownBy(() -> processor.process(List.of(update("A", 1, "/config/q.yml", "q", null))))
             .hasMessage("push rejected");
     }
 
     @SuppressWarnings("unchecked")
     private List<Configuration> savedConfigs() {
         ArgumentCaptor<List<Configuration>> captor = ArgumentCaptor.forClass(List.class);
-        verify(configurationService).saveConfigurations(captor.capture(), any());
+        verify(configurationService).saveConfigurations(captor.capture(), anyMap());
         return captor.getValue();
     }
 
@@ -165,9 +127,9 @@ class ConfigQueueBatchProcessorUnitTest {
         return captor.getValue();
     }
 
-    private ConsumerRecord<String, String> update(String tenant, long timestamp, String source, String path,
-                                                  String content, String oldConfigHash) {
-        ConfigQueueEvent event = ConfigQueueEvent.builder().eventId("event-" + offset).messageSource(source)
+    private ConsumerRecord<String, String> update(String tenant, long timestamp, String path, String content,
+                                                  String oldConfigHash) {
+        ConfigQueueEvent event = ConfigQueueEvent.builder().eventId("event-" + offset).messageSource("entity")
             .tenantKey(tenant).eventType("UPDATE_CONFIG")
             .data(new ConfigurationUpdateMessage(path, content, oldConfigHash)).build();
         return new ConsumerRecord<>(TOPIC, 0, offset++, timestamp, TimestampType.CREATE_TIME, 0, 0,
