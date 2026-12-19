@@ -25,7 +25,7 @@ public class ApplicationProperties extends XmCommonsApplicationProperties {
     private GitProperties git;
     private final Retry retry = new Retry();
     private final Retry configQueueRetry = new Retry();
-    private final ConfigQueueBatch configQueueBatch = new ConfigQueueBatch();
+    private Duration configQueueBatchWindow;
 
     private Boolean adminApiRestrictionEnabled;
     private String configPublicKey;
@@ -78,18 +78,6 @@ public class ApplicationProperties extends XmCommonsApplicationProperties {
         private int maxAttempts;
         private long delay;
         private int multiplier;
-    }
-
-    @Getter
-    @Setter
-    public static class ConfigQueueBatch {
-
-        private Duration window = Duration.ofSeconds(5);
-        /**
-         * Empty means the config queue topic name with the suffix _dead_queue.
-         */
-        private String deadLetterTopic;
-        private Duration maxPollInterval = Duration.ofMinutes(30);
     }
 
     private LepProperties lep;

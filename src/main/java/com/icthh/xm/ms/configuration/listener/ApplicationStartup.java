@@ -64,18 +64,16 @@ public class ApplicationStartup implements ApplicationListener<ApplicationReadyE
         createKafkaConsumer(name, consumeEvent, UUID.randomUUID().toString());
     }
 
-    private Consumer<String, String> createConfigQueueConsumer() {
-        log.info("Creating kafka batch consumer for topic {}", xmConfigProperties.getKafkaConfigQueue());
-        Map<String, Object> props = configQueueBatchConsumer.consumerProperties(consumerProperties(null));
-        return new DefaultKafkaConsumerFactory<>(props, new StringDeserializer(), new StringDeserializer())
-            .createConsumer();
-    }
-
     private void createKafkaConsumer(String name, MessageListener<String, String> consumeEvent, String groupId) {
         log.info("Creating kafka consumer for topic {}", name);
         ContainerProperties containerProps = new ContainerProperties(name);
 
-        ConsumerFactory<String, String> factory = new DefaultKafkaConsumerFactory<>(consumerProperties(groupId),
+        Map<String, Object> props = new HashMap<>(consumerFactory.getConfigurationProperties());
+        if (groupId != null) {
+            props.put(ConsumerConfig.GROUP_ID_CONFIG, groupId);
+        }
+        props.put(ConsumerConfig.METADATA_MAX_AGE_CONFIG, applicationProperties.getKafkaMetadataMaxAge());
+        ConsumerFactory<String, String> factory = new DefaultKafkaConsumerFactory<>(props,
             new StringDeserializer(), new StringDeserializer());
 
         ConcurrentMessageListenerContainer<String, String> container =
@@ -85,12 +83,12 @@ public class ApplicationStartup implements ApplicationListener<ApplicationReadyE
         log.info("Successfully created kafka consumer for topic {}", name);
     }
 
-    private Map<String, Object> consumerProperties(String groupId) {
+    private Consumer<String, String> createConfigQueueConsumer() {
+        log.info("Creating kafka consumer for topic {}", xmConfigProperties.getKafkaConfigQueue());
         Map<String, Object> props = new HashMap<>(consumerFactory.getConfigurationProperties());
-        if (groupId != null) {
-            props.put(ConsumerConfig.GROUP_ID_CONFIG, groupId);
-        }
+        props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
         props.put(ConsumerConfig.METADATA_MAX_AGE_CONFIG, applicationProperties.getKafkaMetadataMaxAge());
-        return props;
+        return new DefaultKafkaConsumerFactory<>(props, new StringDeserializer(), new StringDeserializer())
+            .createConsumer();
     }
 }

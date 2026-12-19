@@ -194,14 +194,11 @@ application:
         max-attempts: 3
         delay: 10000 #in milliseconds
         multiplier: 2
+    config-queue-batch-window: 5s # config_queue messages read within this time after the first one are saved with one commit
     config-queue-retry:
-        max-attempts: 4 # the first attempt and 3 retries of a config_queue batch, then the batch goes to the dead letter topic
-        delay: 10000 #in milliseconds, before the first retry, multiplied by multiplier for every next retry
+        max-attempts: 4 # 3 retries of a config_queue batch, then it is sent to <kafka-config-queue>_dead_queue
+        delay: 10000 #in milliseconds
         multiplier: 2
-    config-queue-batch:
-        window: 5s # everything read from config_queue within this time after the first message is saved in one commit
-        dead-letter-topic: # empty means <xm-config.kafka-config-queue>_dead_queue; the topic must exist like config_queue
-        max-poll-interval: 30m # a batch is saved without polling Kafka, a longer save removes the consumer from the group
     env-config-externalization-enabled: false
     lep:
         tenant-script-storage: XM_MS_CONFIG
