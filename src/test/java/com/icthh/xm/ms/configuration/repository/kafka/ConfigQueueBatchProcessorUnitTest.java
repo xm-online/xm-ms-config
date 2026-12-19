@@ -1,5 +1,6 @@
 package com.icthh.xm.ms.configuration.repository.kafka;
 
+import com.icthh.xm.commons.config.client.repository.message.ConfigurationUpdateMessage;
 import com.icthh.xm.commons.config.domain.ConfigQueueEvent;
 import com.icthh.xm.commons.config.domain.Configuration;
 import com.icthh.xm.commons.lep.api.LepManagementService;
@@ -21,7 +22,6 @@ import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -40,7 +40,6 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
 
 class ConfigQueueBatchProcessorUnitTest {
 
@@ -144,29 +143,6 @@ class ConfigQueueBatchProcessorUnitTest {
     }
 
     @Test
-    void shouldSkipNotUpdateConfigAndMalformedRecords() {
-        processor.process(List.of(
-            event(1, ConfigQueueEvent.builder().eventId("1").messageSource("entity").tenantKey("A")
-                .eventType("OTHER").data(Map.of("path", "/config/o.yml", "content", "o")).build()),
-            record(2, "not a json"),
-            event(3, ConfigQueueEvent.builder().eventId("3").messageSource("entity").tenantKey("A")
-                .eventType("UPDATE_CONFIG").data(Map.of("path", "/config/no-content.yml")).build()),
-            event(4, ConfigQueueEvent.builder().eventId("4").messageSource("entity").tenantKey("A")
-                .eventType("UPDATE_CONFIG").data(List.of()).build()),
-            update("A", 5, "entity", "/config/valid.yml", "valid", null)));
-
-        assertThat(savedConfigs()).extracting(Configuration::getPath, Configuration::getContent)
-            .containsExactly(tuple("/config/valid.yml", "valid"));
-    }
-
-    @Test
-    void shouldNotSaveBatchWithoutUpdates() {
-        processor.process(List.of(record(1, "not a json")));
-
-        verifyNoInteractions(configurationService);
-    }
-
-    @Test
     void shouldPropagateSaveFailure() {
         doThrow(new IllegalStateException("push rejected")).when(configurationService)
             .saveConfigurations(anyList(), anyMap());
@@ -191,20 +167,10 @@ class ConfigQueueBatchProcessorUnitTest {
 
     private ConsumerRecord<String, String> update(String tenant, long timestamp, String source, String path,
                                                   String content, String oldConfigHash) {
-        Map<String, String> data = new HashMap<>();
-        data.put("path", path);
-        data.put("content", content);
-        data.put("oldConfigHash", oldConfigHash);
-        return event(timestamp, ConfigQueueEvent.builder().eventId("event-" + offset).messageSource(source)
-            .tenantKey(tenant).eventType("UPDATE_CONFIG").data(data).build());
-    }
-
-    private ConsumerRecord<String, String> event(long timestamp, ConfigQueueEvent event) {
-        return record(timestamp, objectMapper.writeValueAsString(event));
-    }
-
-    private ConsumerRecord<String, String> record(long timestamp, String value) {
+        ConfigQueueEvent event = ConfigQueueEvent.builder().eventId("event-" + offset).messageSource(source)
+            .tenantKey(tenant).eventType("UPDATE_CONFIG")
+            .data(new ConfigurationUpdateMessage(path, content, oldConfigHash)).build();
         return new ConsumerRecord<>(TOPIC, 0, offset++, timestamp, TimestampType.CREATE_TIME, 0, 0,
-            null, value, new RecordHeaders(), Optional.empty());
+            null, objectMapper.writeValueAsString(event), new RecordHeaders(), Optional.empty());
     }
 }

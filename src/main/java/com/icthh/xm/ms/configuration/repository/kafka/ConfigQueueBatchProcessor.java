@@ -1,6 +1,6 @@
 package com.icthh.xm.ms.configuration.repository.kafka;
 
-import com.icthh.xm.commons.config.domain.ConfigQueueEvent;
+import com.icthh.xm.commons.config.client.repository.message.ConfigurationUpdateMessage;
 import com.icthh.xm.commons.config.domain.Configuration;
 import com.icthh.xm.commons.lep.api.LepEngineSession;
 import com.icthh.xm.commons.lep.api.LepManagementService;
@@ -15,7 +15,6 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.springframework.stereotype.Component;
-import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
@@ -24,7 +23,6 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 
 import static com.icthh.xm.commons.tenant.TenantContextUtils.buildTenant;
@@ -45,8 +43,6 @@ import static org.apache.commons.lang3.StringUtils.isNotBlank;
 @RequiredArgsConstructor
 public class ConfigQueueBatchProcessor {
 
-    private static final String UPDATE_CONFIG = "UPDATE_CONFIG";
-
     private final ConfigurationService configurationService;
     private final TenantContextHolder tenantContextHolder;
     private final XmRequestContextHolder requestContextHolder;
@@ -56,23 +52,19 @@ public class ConfigQueueBatchProcessor {
         .build();
 
     public void process(List<ConsumerRecord<String, String>> records) {
-        List<ConfigUpdate> updates = records.stream()
+        List<UpdateConfigEvent> events = records.stream()
             .sorted(comparingLong(ConsumerRecord::timestamp))
-            .map(this::toUpdate)
-            .filter(Objects::nonNull)
+            .map(record -> objectMapper.readValue(record.value(), UpdateConfigEvent.class))
             .toList();
-        if (updates.isEmpty()) {
-            return;
-        }
         MdcUtils.putRid();
         XmPrivilegedRequestContext requestContext = requestContextHolder.getPrivilegedContext();
         requestContext.putValue(REQUEST_SOURCE_TYPE, CONFIG_QUEUE);
         requestContext.putValue(REQUEST_SOURCE_NAME,
-            updates.stream().map(ConfigUpdate::source).distinct().collect(joining(",")));
+            events.stream().map(UpdateConfigEvent::messageSource).distinct().collect(joining(",")));
         try {
-            tenantContextHolder.getPrivilegedContext().execute(buildTenant(tenantOf(updates)), () -> {
+            tenantContextHolder.getPrivilegedContext().execute(buildTenant(tenantOf(events)), () -> {
                 try (LepEngineSession ignored = lepManagementService.beginThreadContext()) {
-                    save(updates);
+                    save(events.stream().map(UpdateConfigEvent::data).toList());
                 }
             });
         } finally {
@@ -81,49 +73,29 @@ public class ConfigQueueBatchProcessor {
         }
     }
 
-    private ConfigUpdate toUpdate(ConsumerRecord<String, String> record) {
-        try {
-            ConfigQueueEvent event = objectMapper.readValue(record.value(), ConfigQueueEvent.class);
-            if (!UPDATE_CONFIG.equalsIgnoreCase(event.getEventType())) {
-                log.info("Config event ignored with type='{}', source='{}', event_id='{}'",
-                    event.getEventType(), event.getMessageSource(), event.getEventId());
-                return null;
-            }
-            if (!(event.getData() instanceof Map<?, ?> data) || data.get("path") == null || data.get("content") == null) {
-                log.error("Message for queue: [{}] has missing or null values: '{}'", record.topic(), record.value());
-                return null;
-            }
-            return new ConfigUpdate((String) data.get("path"), (String) data.get("content"),
-                (String) data.get("oldConfigHash"), event.getTenantKey(), event.getMessageSource());
-        } catch (JacksonException e) {
-            log.error("Message for queue: [{}] has incorrect format: '{}' ", record.topic(), record.value(), e);
-            return null;
-        }
-    }
-
     /**
      * The tenant of the senders when all updates came from one tenant, otherwise the super tenant.
      */
-    private static String tenantOf(List<ConfigUpdate> updates) {
-        Set<String> tenants = updates.stream().map(update -> update.tenant().toUpperCase()).collect(toSet());
+    private static String tenantOf(List<UpdateConfigEvent> events) {
+        Set<String> tenants = events.stream().map(event -> event.tenantKey().toUpperCase()).collect(toSet());
         return tenants.size() == 1 ? tenants.iterator().next() : TenantKey.SUPER.getValue();
     }
 
-    private void save(List<ConfigUpdate> updates) {
+    private void save(List<ConfigurationUpdateMessage> updates) {
         Map<String, Configuration> configs = new LinkedHashMap<>();
         Map<String, String> hashes = new HashMap<>();
-        for (ConfigUpdate update : updates) {
+        for (ConfigurationUpdateMessage update : updates) {
             // the first update of a path is checked by the repository, the next ones against the update before them
-            Configuration previous = configs.get(update.path());
-            String hash = update.oldConfigHash();
+            Configuration previous = configs.get(update.getPath());
+            String hash = update.getOldConfigHash();
             if (previous != null && isNotBlank(hash) && !hash.equals(sha1Hex(previous.getContent()))) {
-                log.warn("Config queue update of {} is dropped: the config was changed after it was read", update.path());
+                log.warn("Config queue update of {} is dropped: the config was changed after it was read", update.getPath());
                 continue;
             }
             if (previous == null && isNotBlank(hash)) {
-                hashes.put(update.path(), hash);
+                hashes.put(update.getPath(), hash);
             }
-            configs.put(update.path(), new Configuration(update.path(), update.content()));
+            configs.put(update.getPath(), new Configuration(update.getPath(), update.getContent()));
         }
         try {
             configurationService.saveConfigurations(List.copyOf(configs.values()), hashes);
@@ -141,6 +113,9 @@ public class ConfigQueueBatchProcessor {
         }
     }
 
-    private record ConfigUpdate(String path, String content, String oldConfigHash, String tenant, String source) {
+    /**
+     * The UPDATE_CONFIG event that XmMsConfigCommonConfigRepository of xm-commons sends to config_queue.
+     */
+    private record UpdateConfigEvent(String messageSource, String tenantKey, ConfigurationUpdateMessage data) {
     }
 }
