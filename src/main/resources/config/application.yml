@@ -194,11 +194,15 @@ application:
         max-attempts: 3
         delay: 10000 #in milliseconds
         multiplier: 2
-    config-queue-batch-window: 5s # config_queue messages read within this time after the first one are saved with one commit
-    config-queue-retry:
-        max-attempts: 4 # 3 retries of a config_queue batch, then it is sent to <kafka-config-queue>_dead_queue
-        delay: 10000 #in milliseconds
-        multiplier: 2
+    config-queue:
+        batch-window: 5s # the consumer reads config_queue once per this time, everything read at once is saved with one commit
+        poll-timeout: 200ms
+        max-poll-interval: 5m # the batch window and the save of a batch must fit in it
+        shutdown-timeout: 30s # how long the shutdown waits for the batch that is being saved
+        retry:
+            max-attempts: 4 # 3 retries of a config_queue batch, then it is sent to <kafka-config-queue>_dead_queue
+            delay: 10000 #in milliseconds
+            multiplier: 2
     env-config-externalization-enabled: false
     lep:
         tenant-script-storage: XM_MS_CONFIG

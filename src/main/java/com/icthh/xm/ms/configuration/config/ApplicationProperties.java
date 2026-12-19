@@ -24,8 +24,7 @@ public class ApplicationProperties extends XmCommonsApplicationProperties {
 
     private GitProperties git;
     private final Retry retry = new Retry();
-    private final Retry configQueueRetry = new Retry();
-    private Duration configQueueBatchWindow;
+    private final ConfigQueue configQueue = new ConfigQueue();
 
     private Boolean adminApiRestrictionEnabled;
     private String configPublicKey;
@@ -78,6 +77,17 @@ public class ApplicationProperties extends XmCommonsApplicationProperties {
         private int maxAttempts;
         private long delay;
         private int multiplier;
+    }
+
+    @Getter
+    @Setter
+    public static class ConfigQueue {
+
+        private Duration batchWindow;
+        private Duration pollTimeout;
+        private Duration maxPollInterval;
+        private Duration shutdownTimeout;
+        private final Retry retry = new Retry();
     }
 
     private LepProperties lep;
