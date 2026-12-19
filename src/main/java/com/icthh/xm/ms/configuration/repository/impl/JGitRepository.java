@@ -26,6 +26,7 @@ import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.GitCommand;
 import org.eclipse.jgit.api.PullCommand;
 import org.eclipse.jgit.api.PushCommand;
+import org.eclipse.jgit.api.ResetCommand;
 import org.eclipse.jgit.api.RmCommand;
 import org.eclipse.jgit.api.Status;
 import org.eclipse.jgit.api.StatusCommand;
@@ -45,7 +46,9 @@ import org.eclipse.jgit.revwalk.RevSort;
 import org.eclipse.jgit.revwalk.RevTree;
 import org.eclipse.jgit.revwalk.RevWalk;
 import org.eclipse.jgit.storage.file.FileRepositoryBuilder;
+import org.eclipse.jgit.transport.PushResult;
 import org.eclipse.jgit.transport.RefSpec;
+import org.eclipse.jgit.transport.RemoteRefUpdate;
 import org.eclipse.jgit.transport.UsernamePasswordCredentialsProvider;
 import org.eclipse.jgit.treewalk.TreeWalk;
 import org.eclipse.jgit.treewalk.filter.PathFilter;
@@ -61,6 +64,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.locks.Lock;
@@ -551,7 +555,7 @@ public class JGitRepository implements PersistenceConfigRepositoryStrategy {
             if (isNotBlank(branchName)) {
                 push.setRefSpecs(new RefSpec(REFS_HEADS + branchName));
             }
-            push.call();
+            assertPushAccepted(push.call());
 
             return commit.getName();
         });
@@ -652,13 +656,45 @@ public class JGitRepository implements PersistenceConfigRepositoryStrategy {
 
     private <E extends Exception> ConfigVersion runWithPullCommit(String commitMsg, Task<E> task) {
         return runWithLock(lock, gitProperties.getMaxWaitTimeSecond(), GIT_REPOSITORY, () -> {
-            pull();
-            StopWatch stopWatch = StopWatch.createStarted();
-            task.execute();
-            log.info("GIT: User task executed in {} ms", stopWatch.getTime());
-            String commit = commitAndPush(commitMsg);
-            return new ConfigVersion(commit);
+            try {
+                pull();
+                StopWatch stopWatch = StopWatch.createStarted();
+                task.execute();
+                log.info("GIT: User task executed in {} ms", stopWatch.getTime());
+                String commit = commitAndPush(commitMsg);
+                return new ConfigVersion(commit);
+            } catch (Exception e) {
+                resetToRemote(e);
+                throw e;
+            }
         });
+    }
+
+    private void resetToRemote(Exception cause) {
+        String remoteBranch = Constants.R_REMOTES + Constants.DEFAULT_REMOTE_NAME + "/" + gitProperties.getBranchName();
+        try {
+            executeGitAction("resetToRemote", git -> {
+                git.reset().setMode(ResetCommand.ResetType.HARD).setRef(remoteBranch).call();
+                git.clean().setForce(true).setCleanDirectories(true).call();
+                return null;
+            });
+            log.warn("GIT: local repository reset to {} after the failed update", remoteBranch);
+        } catch (Exception e) {
+            log.error("GIT: cannot reset local repository to {} after the failed update", remoteBranch, e);
+            cause.addSuppressed(e);
+        }
+    }
+
+    private static void assertPushAccepted(Iterable<PushResult> pushResults) {
+        for (PushResult pushResult : pushResults) {
+            for (RemoteRefUpdate update : pushResult.getRemoteUpdates()) {
+                RemoteRefUpdate.Status status = update.getStatus();
+                if (status != RemoteRefUpdate.Status.OK && status != RemoteRefUpdate.Status.UP_TO_DATE) {
+                    throw new IllegalStateException(String.format("Push of %s rejected: %s %s",
+                        update.getRemoteName(), status, Objects.toString(update.getMessage(), "")));
+                }
+            }
+        }
     }
 
     @FunctionalInterface

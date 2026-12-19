@@ -4,6 +4,7 @@ import com.icthh.xm.commons.config.XmCommonsApplicationProperties;
 import static java.util.Collections.emptySet;
 
 import com.icthh.xm.commons.lep.TenantScriptStorage;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -24,6 +25,7 @@ public class ApplicationProperties extends XmCommonsApplicationProperties {
     private GitProperties git;
     private final Retry retry = new Retry();
     private final Retry configQueueRetry = new Retry();
+    private final ConfigQueueBatch configQueueBatch = new ConfigQueueBatch();
 
     private Boolean adminApiRestrictionEnabled;
     private String configPublicKey;
@@ -71,11 +73,23 @@ public class ApplicationProperties extends XmCommonsApplicationProperties {
 
     @Getter
     @Setter
-    private static class Retry {
+    public static class Retry {
 
         private int maxAttempts;
         private long delay;
         private int multiplier;
+    }
+
+    @Getter
+    @Setter
+    public static class ConfigQueueBatch {
+
+        private Duration window = Duration.ofSeconds(5);
+        /**
+         * Empty means the config queue topic name with the suffix _dead_queue.
+         */
+        private String deadLetterTopic;
+        private Duration maxPollInterval = Duration.ofMinutes(30);
     }
 
     private LepProperties lep;
