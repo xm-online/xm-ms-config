@@ -4,6 +4,7 @@ import com.icthh.xm.commons.config.XmCommonsApplicationProperties;
 import static java.util.Collections.emptySet;
 
 import com.icthh.xm.commons.lep.TenantScriptStorage;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -23,7 +24,7 @@ public class ApplicationProperties extends XmCommonsApplicationProperties {
 
     private GitProperties git;
     private final Retry retry = new Retry();
-    private final Retry configQueueRetry = new Retry();
+    private final ConfigQueue configQueue = new ConfigQueue();
 
     private Boolean adminApiRestrictionEnabled;
     private String configPublicKey;
@@ -71,11 +72,22 @@ public class ApplicationProperties extends XmCommonsApplicationProperties {
 
     @Getter
     @Setter
-    private static class Retry {
+    public static class Retry {
 
         private int maxAttempts;
         private long delay;
         private int multiplier;
+    }
+
+    @Getter
+    @Setter
+    public static class ConfigQueue {
+
+        private Duration batchWindow;
+        private Duration pollTimeout;
+        private Duration maxPollInterval;
+        private Duration shutdownTimeout;
+        private final Retry retry = new Retry();
     }
 
     private LepProperties lep;

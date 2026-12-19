@@ -1,10 +1,8 @@
 package com.icthh.xm.ms.configuration.listener;
 
-import com.icthh.xm.commons.config.client.config.XmConfigProperties;
 import com.icthh.xm.commons.logging.util.MdcUtils;
 import com.icthh.xm.commons.permission.inspector.PrivilegeInspector;
 import com.icthh.xm.ms.configuration.config.ApplicationProperties;
-import com.icthh.xm.ms.configuration.repository.kafka.ConfigQueueConsumer;
 import com.icthh.xm.ms.configuration.repository.kafka.InMemoryConfigQueueConsumer;
 import com.icthh.xm.ms.configuration.repository.kafka.SystemQueueConsumer;
 import lombok.RequiredArgsConstructor;
@@ -16,8 +14,9 @@ import org.springframework.context.ApplicationListener;
 import org.springframework.kafka.core.ConsumerFactory;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
-import org.springframework.kafka.listener.MessageListener;
 import org.springframework.kafka.listener.ContainerProperties;
+import org.springframework.kafka.listener.MessageListener;
+import org.springframework.kafka.listener.MessageListenerContainer;
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
@@ -33,9 +32,8 @@ public class ApplicationStartup implements ApplicationListener<ApplicationReadyE
     private final ApplicationProperties applicationProperties;
     private final ConsumerFactory<String, String> consumerFactory;
     private final SystemQueueConsumer systemQueueConsumer;
-    private final ConfigQueueConsumer configQueueConsumer;
+    private final MessageListenerContainer configQueueListenerContainer;
     private final InMemoryConfigQueueConsumer inMemoryconfigQueueConsumer;
-    private final XmConfigProperties xmConfigProperties;
     private final PrivilegeInspector privilegeInspector;
 
     @Override
@@ -51,7 +49,7 @@ public class ApplicationStartup implements ApplicationListener<ApplicationReadyE
 
     private void createKafkaConsumers() {
         createKafkaConsumer(applicationProperties.getKafkaSystemQueue(), systemQueueConsumer::consumeEvent);
-        createKafkaConsumer(xmConfigProperties.getKafkaConfigQueue(), configQueueConsumer::consumeEvent);
+        configQueueListenerContainer.start();
         createKafkaConsumerWithUuidGroup(applicationProperties.getKafkaInMemoryConfigTopic(), inMemoryconfigQueueConsumer::consumeEvent);
     }
 

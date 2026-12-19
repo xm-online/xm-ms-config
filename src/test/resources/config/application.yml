@@ -100,6 +100,15 @@ application:
     tenant-ignored-path-list: /api/token_key, /api/private/config_map, /api/private/v2/config_map, /api/private/v2/config_map/pattern
     env-config-externalization-enabled: false
     kafka-enabled: false
+    config-queue:
+        batch-window: 1s
+        poll-timeout: 200ms
+        max-poll-interval: 5m
+        shutdown-timeout: 30s
+        retry:
+            max-attempts: 4
+            delay: 10000
+            multiplier: 2
     git:
         uri: null
         login: null
