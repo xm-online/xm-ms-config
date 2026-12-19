@@ -101,7 +101,7 @@ application:
     env-config-externalization-enabled: false
     kafka-enabled: false
     config-queue:
-        batch-window: 5s
+        batch-window: 1s
         poll-timeout: 200ms
         max-poll-interval: 5m
         shutdown-timeout: 30s
