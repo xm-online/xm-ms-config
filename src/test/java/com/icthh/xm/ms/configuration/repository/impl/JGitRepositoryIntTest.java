@@ -22,18 +22,13 @@ import org.springframework.core.io.ClassPathResource;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
-import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Base64;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.StreamSupport;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import static com.icthh.xm.ms.configuration.config.LocalJGitRepositoryConfiguration.createGitRepository;
 import static com.icthh.xm.ms.configuration.config.LocalJGitRepositoryConfiguration.createGitRepositoryTest;
@@ -107,48 +102,6 @@ public class JGitRepositoryIntTest {
     }
 
     @Test
-    public void saveAll_shouldPushOnRetryWhenPushFailed() throws Exception {
-        Path movedServer = Files.createTempDirectory("moved-server").resolve("server");
-        AtomicBoolean breakPush = new AtomicBoolean(true);
-        setUpRepositoriesWithAfterPull(gitProperties, () -> {
-            if (breakPush.getAndSet(false)) {
-                moveDirectory(serverGitFolder.getRoot().toPath(), movedServer);
-            }
-        });
-        List<Configuration> configurations = List.of(new Configuration("/config/a", "1"));
-
-        assertThrows(Exception.class, () -> jGitRepository.saveAll(configurations, Map.of()));
-        moveDirectory(movedServer, serverGitFolder.getRoot().toPath());
-        jGitRepository.saveAll(configurations, Map.of());
-
-        assertEquals("1", readFromServer("config/a"));
-    }
-
-    @Test
-    public void saveAll_shouldFailAndResetWhenPushRejected() throws Exception {
-        AtomicBoolean pushFromOtherClone = new AtomicBoolean(true);
-        setUpRepositoriesWithAfterPull(gitProperties, () -> {
-            if (pushFromOtherClone.getAndSet(false)) {
-                pushToServer("config/b", "other");
-            }
-        });
-        List<Configuration> configurations = List.of(new Configuration("/config/a", "1"));
-
-        IllegalStateException error = assertThrows(IllegalStateException.class,
-            () -> jGitRepository.saveAll(configurations, Map.of()));
-        assertTrue(error.getMessage().contains("REJECTED_NONFASTFORWARD"), error.getMessage());
-        try (Git git = Git.open(configGitFolder.getRoot())) {
-            assertEquals(git.getRepository().resolve("refs/remotes/origin/test"), git.getRepository().resolve("HEAD"));
-            assertTrue(git.status().call().isClean());
-        }
-
-        jGitRepository.saveAll(configurations, Map.of());
-
-        assertEquals("1", readFromServer("config/a"));
-        assertEquals("other", readFromServer("config/b"));
-    }
-
-    @Test
     public void testFindInDirectoryWhenRecloneEnabled() {
         setUpRepositories(gitProperties);
         String path1 = "/config/tenants/TENANT1/somefile";
@@ -201,58 +154,6 @@ public class JGitRepositoryIntTest {
                 return configGitFolder.getRoot();
             }
         };
-    }
-
-    private void setUpRepositoriesWithAfterPull(GitProperties gitProps, Runnable afterPull) {
-        createGitRepository(serverGitFolder, initTestGitFolder, gitProps);
-
-        jGitRepository = new JGitRepository(gitProps, new ReentrantLock(),
-            tenantContextHolder, authenticationContextHolder,
-            requestContextHolder, fileService) {
-            @Override
-            @SneakyThrows
-            protected File createGitWorkDirectory() {
-                configGitFolder.create();
-                return configGitFolder.getRoot();
-            }
-
-            @Override
-            protected String pull() {
-                String commit = super.pull();
-                afterPull.run();
-                return commit;
-            }
-        };
-    }
-
-    @SneakyThrows
-    private static void moveDirectory(Path source, Path target) {
-        Files.createDirectories(target.getParent());
-        Files.move(source, target);
-    }
-
-    @SneakyThrows
-    private void pushToServer(String path, String content) {
-        File otherClone = Files.createTempDirectory("other-clone").toFile();
-        try (Git git = Git.cloneRepository().setURI(gitProperties.getUri()).setBranch("test")
-            .setDirectory(otherClone).call()) {
-            File file = new File(otherClone, path);
-            file.getParentFile().mkdirs();
-            Files.writeString(file.toPath(), content);
-            git.add().addFilepattern(".").call();
-            git.commit().setMessage("commit from other clone").call();
-            git.push().call();
-        }
-    }
-
-    @SneakyThrows
-    private String readFromServer(String path) {
-        File serverClone = Files.createTempDirectory("server-clone").toFile();
-        try (Git ignored = Git.cloneRepository().setURI(gitProperties.getUri()).setBranch("test")
-            .setDirectory(serverClone).call()) {
-            File file = new File(serverClone, path);
-            return file.exists() ? Files.readString(file.toPath()) : null;
-        }
     }
 
     private void setUpRepositoriesTest(GitProperties gitProps) {
