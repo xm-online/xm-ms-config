@@ -4,11 +4,12 @@ import com.icthh.xm.commons.config.client.config.XmConfigProperties;
 import com.icthh.xm.commons.logging.util.MdcUtils;
 import com.icthh.xm.commons.permission.inspector.PrivilegeInspector;
 import com.icthh.xm.ms.configuration.config.ApplicationProperties;
-import com.icthh.xm.ms.configuration.repository.kafka.ConfigQueueConsumer;
+import com.icthh.xm.ms.configuration.repository.kafka.ConfigQueueBatchConsumer;
 import com.icthh.xm.ms.configuration.repository.kafka.InMemoryConfigQueueConsumer;
 import com.icthh.xm.ms.configuration.repository.kafka.SystemQueueConsumer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -33,7 +34,7 @@ public class ApplicationStartup implements ApplicationListener<ApplicationReadyE
     private final ApplicationProperties applicationProperties;
     private final ConsumerFactory<String, String> consumerFactory;
     private final SystemQueueConsumer systemQueueConsumer;
-    private final ConfigQueueConsumer configQueueConsumer;
+    private final ConfigQueueBatchConsumer configQueueBatchConsumer;
     private final InMemoryConfigQueueConsumer inMemoryconfigQueueConsumer;
     private final XmConfigProperties xmConfigProperties;
     private final PrivilegeInspector privilegeInspector;
@@ -51,7 +52,7 @@ public class ApplicationStartup implements ApplicationListener<ApplicationReadyE
 
     private void createKafkaConsumers() {
         createKafkaConsumer(applicationProperties.getKafkaSystemQueue(), systemQueueConsumer::consumeEvent);
-        createKafkaConsumer(xmConfigProperties.getKafkaConfigQueue(), configQueueConsumer::consumeEvent);
+        configQueueBatchConsumer.start(createConfigQueueConsumer());
         createKafkaConsumerWithUuidGroup(applicationProperties.getKafkaInMemoryConfigTopic(), inMemoryconfigQueueConsumer::consumeEvent);
     }
 
@@ -80,5 +81,14 @@ public class ApplicationStartup implements ApplicationListener<ApplicationReadyE
         container.setupMessageListener(consumeEvent);
         container.start();
         log.info("Successfully created kafka consumer for topic {}", name);
+    }
+
+    private Consumer<String, String> createConfigQueueConsumer() {
+        log.info("Creating kafka consumer for topic {}", xmConfigProperties.getKafkaConfigQueue());
+        Map<String, Object> props = new HashMap<>(consumerFactory.getConfigurationProperties());
+        props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+        props.put(ConsumerConfig.METADATA_MAX_AGE_CONFIG, applicationProperties.getKafkaMetadataMaxAge());
+        return new DefaultKafkaConsumerFactory<>(props, new StringDeserializer(), new StringDeserializer())
+            .createConsumer();
     }
 }

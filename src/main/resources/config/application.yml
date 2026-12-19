@@ -194,8 +194,9 @@ application:
         max-attempts: 3
         delay: 10000 #in milliseconds
         multiplier: 2
+    config-queue-batch-window: 5s # config_queue messages read within this time after the first one are saved with one commit
     config-queue-retry:
-        max-attempts: 3
+        max-attempts: 4 # 3 retries of a config_queue batch, then it is sent to <kafka-config-queue>_dead_queue
         delay: 10000 #in milliseconds
         multiplier: 2
     env-config-externalization-enabled: false
