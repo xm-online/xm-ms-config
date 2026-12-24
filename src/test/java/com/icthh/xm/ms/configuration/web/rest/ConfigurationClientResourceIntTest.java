@@ -286,6 +286,19 @@ public class ConfigurationClientResourceIntTest extends AbstractSpringBootTest {
 
     @Test
     @SneakyThrows
+    public void testPublicCssFileIsServedAsStylesheet() {
+        // dedicated folder so this test does not pollute the exact-size assertions of the listing tests
+        String css = ":root { --p-primary-color: #6460a4; }";
+        addPublicFile("/webapp/public/css-content-type/theme.css", css);
+
+        mockMvc.perform(get(API_PREFIX + PROFILE + "/webapp/public/css-content-type/theme.css"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType("text/css;charset=UTF-8"))
+                .andExpect(content().string(css));
+    }
+
+    @Test
+    @SneakyThrows
     public void testListPublicFilesByFolderRecursively() {
         addPublicFile("/webapp/public/translations/en/common.json", "{\"a\":1}");
         addPublicFile("/webapp/public/translations/en/errors.json", "{\"b\":2}");

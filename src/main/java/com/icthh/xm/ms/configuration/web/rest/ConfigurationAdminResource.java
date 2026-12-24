@@ -34,6 +34,7 @@ import org.springframework.web.util.UrlPathHelper;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.HashMap;
@@ -46,6 +47,8 @@ import java.util.Optional;
 @RequiredArgsConstructor
 @RequestMapping(API_PREFIX)
 public class ConfigurationAdminResource {
+
+    private static final MediaType TEXT_CSS = new MediaType("text", "css", StandardCharsets.UTF_8);
 
     private final UrlPathHelper urlHelper = new UrlPathHelper();
     private final ObjectMapper jsonMapper = JsonMapper.builder().build();
@@ -160,6 +163,9 @@ public class ConfigurationAdminResource {
             return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(convertToJson(content));
         } else if (path.endsWith(".json")) {
             return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(content);
+        } else if (path.endsWith(".css")) {
+            // browsers apply a stylesheet only when it is served as text/css
+            return ResponseEntity.ok().contentType(TEXT_CSS).body(content);
         } else {
             return ResponseEntity.ok().contentType(MediaType.TEXT_PLAIN).body(content);
         }
